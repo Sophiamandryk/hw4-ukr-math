@@ -228,6 +228,9 @@ save("03_finetune_lora.ipynb", [
 Kaggle: GPU T4 (one is enough), Internet on, attach the output of notebook 01. Unsloth handles Gemma 3 float16 on T4.
 """),
     code("!pip install -q unsloth"),
+    code('''# Kaggle gives 2 x T4; Unsloth trains on one GPU -> hide the second (must run before torch is imported)
+import os
+os.environ["CUDA_VISIBLE_DEVICES"] = "0"'''),
     code(SETUP),
     code(HF_LOGIN),
     code('''# ---- config ----
