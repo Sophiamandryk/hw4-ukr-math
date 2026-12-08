@@ -1,0 +1,124 @@
+"""Thin generation wrapper with two backends.
+
+* "vllm"    – fast batched generation (preferred for evaluating the whole val/test set).
+* "unsloth" – HF generate through Unsloth; slower, but Unsloth patches Gemma 3 so that it
+              does not overflow in float16 on a T4 (no bfloat16 there). Also loads LoRA
+              adapters directly.
+
+Gemma 3 + float16 can overflow. On Kaggle use the "GPU T4 x2" accelerator and either
+  - vllm, dtype="float16" if `sanity_check` passes, otherwise
+  - vllm, dtype="float32", tensor_parallel_size=2, or
+  - unsloth (float16, patched).
+"""
+from __future__ import annotations
+
+import gc
+from dataclasses import dataclass
+
+GEMMA = "google/gemma-3-4b-it"
+MAMAY = "INSAIT-Institute/MamayLM-Gemma-3-4B-IT-v1.0"
+QWEN = "Qwen/Qwen3-4B"
+
+
+@dataclass
+class GenConfig:
+    max_new_tokens: int = 768
+    temperature: float = 0.0   # 0 -> greedy
+    top_p: float = 0.95
+    n: int = 1                 # samples per prompt (self-consistency)
+    seed: int = 0
+
+
+class Generator:
+    def __init__(self, model: str, backend: str = "vllm", dtype: str = "float16",
+                 tensor_parallel_size: int = 1, max_model_len: int = 4096,
+                 gpu_memory_utilization: float = 0.90, load_in_4bit: bool = False,
+                 enable_thinking: bool | None = None):
+        self.model_name, self.backend = model, backend
+        # Qwen3: switch thinking off unless asked (ignored by Gemma's template)
+        self.chat_kwargs = {} if enable_thinking is None else {"enable_thinking": enable_thinking}
+        if backend == "vllm":
+            from vllm import LLM
+            kw = dict(model=model, dtype=dtype, tensor_parallel_size=tensor_parallel_size,
+                      max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
+                      seed=0)
+            if "gemma-3" in model.lower() or "gemma3" in model.lower() or "mamay" in model.lower():
+                kw["limit_mm_per_prompt"] = {"image": 0}  # text only: skip vision encoder memory
+            self.llm = LLM(**kw)
+        elif backend == "unsloth":
+            from unsloth import FastModel
+            self.llm, proc = FastModel.from_pretrained(model, max_seq_length=max_model_len,
+                                                       load_in_4bit=load_in_4bit, dtype=None)
+            FastModel.for_inference(self.llm)
+            self.tok = getattr(proc, "tokenizer", proc)
+            self.tok.padding_side = "left"
+            if self.tok.pad_token is None:
+                self.tok.pad_token = self.tok.eos_token
+        else:
+            raise ValueError(backend)
+
+    # ------------------------------------------------------------------
+    def generate(self, conversations: list[list[dict]], cfg: GenConfig = GenConfig(),
+                 batch_size: int = 16) -> list[list[str]]:
+        """Returns, for every conversation, a list of cfg.n completions."""
+        if self.backend == "vllm":
+            from vllm import SamplingParams
+            sp = SamplingParams(n=cfg.n, temperature=cfg.temperature,
+                                top_p=cfg.top_p if cfg.temperature > 0 else 1.0,
+                                max_tokens=cfg.max_new_tokens, seed=cfg.seed)
+            outs = self.llm.chat(conversations, sp, use_tqdm=True,
+                                 chat_template_kwargs=self.chat_kwargs or None)
+            return [[o.text for o in out.outputs] for out in outs]
+        return self._generate_hf(conversations, cfg, batch_size)
+
+    def _generate_hf(self, conversations, cfg, batch_size):
+        import torch
+        from tqdm.auto import tqdm
+        prompts = [self.tok.apply_chat_template(c, tokenize=False, add_generation_prompt=True,
+                                                **self.chat_kwargs) for c in conversations]
+        # sort by length so batches have little padding
+        order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
+        results: list[list[str]] = [None] * len(prompts)
+        torch.manual_seed(cfg.seed)
+        for s in tqdm(range(0, len(order), batch_size)):
+            idx = order[s:s + batch_size]
+            enc = self.tok([prompts[i] for i in idx], return_tensors="pt", padding=True,
+                           add_special_tokens=False).to(self.llm.device)
+            with torch.inference_mode():
+                out = self.llm.generate(**enc, max_new_tokens=cfg.max_new_tokens,
+                                        do_sample=cfg.temperature > 0,
+                                        temperature=cfg.temperature if cfg.temperature > 0 else None,
+                                        top_p=cfg.top_p if cfg.temperature > 0 else None,
+                                        num_return_sequences=cfg.n,
+                                        pad_token_id=self.tok.pad_token_id)
+            texts = self.tok.batch_decode(out[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
+            for j, i in enumerate(idx):
+                results[i] = texts[j * cfg.n:(j + 1) * cfg.n]
+        return results
+
+    def close(self):
+        """Free GPU memory so the next model fits."""
+        import torch
+        try:
+            if self.backend == "vllm":
+                from vllm.distributed.parallel_state import (destroy_distributed_environment,
+                                                             destroy_model_parallel)
+                destroy_model_parallel()
+                destroy_distributed_environment()
+        except Exception:
+            pass
+        del self.llm
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
+def sanity_check(gen: Generator, n: int = 8) -> bool:
+    """Detect float16 overflow: empty or garbled (non-Cyrillic/non-digit) outputs."""
+    msgs = [[{"role": "user", "content": f"Обчисли {a} + {a + 7}. Відповідь: <число>"}] for a in range(n)]
+    outs = gen.generate(msgs, GenConfig(max_new_tokens=64))
+    ok = 0
+    for (o,), a in zip(outs, range(n)):
+        print(repr(o[:80]))
+        ok += str(2 * a + 7) in o
+    print(f"sanity: {ok}/{n} correct")
+    return ok >= n * 0.75

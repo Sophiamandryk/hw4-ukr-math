@@ -1,0 +1,7 @@
+pandas
+scikit-learn
+pyarrow
+matplotlib
+pytest
+nbformat
+# GPU (Kaggle): vllm, unsloth, trl, datasets, huggingface_hub
