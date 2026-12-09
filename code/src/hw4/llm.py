@@ -35,6 +35,7 @@ class Generator:
                  gpu_memory_utilization: float = 0.90, load_in_4bit: bool = False,
                  enable_thinking: bool | None = None):
         self.model_name, self.backend = model, backend
+        self.is_gemma = "qwen" not in model.lower()   # Gemma, MamayLM and my fine-tunes
         # Qwen3: switch thinking off unless asked (ignored by Gemma's template)
         self.chat_kwargs = {} if enable_thinking is None else {"enable_thinking": enable_thinking}
         if backend == "vllm":
@@ -65,7 +66,9 @@ class Generator:
             from vllm import SamplingParams
             sp = SamplingParams(n=cfg.n, temperature=cfg.temperature,
                                 top_p=cfg.top_p if cfg.temperature > 0 else 1.0,
-                                max_tokens=cfg.max_new_tokens, seed=cfg.seed)
+                                max_tokens=cfg.max_new_tokens, seed=cfg.seed,
+                                # Gemma family: stop at <eos> (1) or <end_of_turn> (106)
+                                stop_token_ids=[1, 106] if self.is_gemma else None)
             outs = self.llm.chat(conversations, sp, use_tqdm=True,
                                  chat_template_kwargs=self.chat_kwargs or None)
             return [[o.text for o in out.outputs] for out in outs]

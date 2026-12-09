@@ -262,14 +262,15 @@ tokenizer = get_chat_template(tokenizer, chat_template="gemma-3")'''),
     code('''from datasets import Dataset
 texts = [tokenizer.apply_chat_template(c, tokenize=False).removeprefix("<bos>") for c in to_chat(data)]
 ds = Dataset.from_dict({"text": texts})
-lens = [len(tokenizer(text=t)["input_ids"]) for t in texts[:500]]
+tok_ = getattr(tokenizer, "tokenizer", tokenizer)
+lens = [len(tok_(t, add_special_tokens=False)["input_ids"]) for t in texts[:500]]
 print(texts[0][:600]); print("max tokens (first 500):", max(lens))'''),
     code('''from trl import SFTTrainer, SFTConfig
 trainer = SFTTrainer(
     model=model, processing_class=tokenizer, train_dataset=ds,
     args=SFTConfig(dataset_text_field="text", per_device_train_batch_size=8,
                    gradient_accumulation_steps=2, num_train_epochs=EPOCHS, learning_rate=LR,
-                   warmup_ratio=0.05, lr_scheduler_type="cosine", optim="adamw_8bit",
+                   warmup_steps=20, lr_scheduler_type="cosine", optim="adamw_8bit",
                    weight_decay=0.01, logging_steps=10, seed=3407, report_to="none",
                    output_dir=str(OUT / "ckpt"), save_strategy="no"))
 trainer = train_on_responses_only(trainer, instruction_part="<start_of_turn>user\\n",
