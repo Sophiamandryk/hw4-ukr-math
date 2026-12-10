@@ -107,7 +107,12 @@ float32 with tensor parallelism over the two T4s. A quick sanity check confirms 
                     max_model_len=4096)
     assert sanity_check(gen), "model output looks broken"
     return gen'''),
-    code('''runs = {}
+    code('''# results are saved after every strategy; a re-run skips what is already done
+RUNS_PATH = OUT / "prompting_runs.pkl"
+runs = pickle.load(open(RUNS_PATH, "rb")) if RUNS_PATH.exists() else {}
+def save_runs():
+    pickle.dump(runs, open(RUNS_PATH, "wb"))
+
 for model in [GEMMA, MAMAY]:
     gen = load_model(model)
     plan = [("zero_shot", dict(cfg=GenConfig(max_new_tokens=64))),
@@ -118,14 +123,19 @@ for model in [GEMMA, MAMAY]:
     if pot_pool is not None:
         plan.append(("fewshot_pot", dict(cfg=GREEDY, pool=pot_pool, k=3, solution_col="solution")))
     for strat, kw in plan:
+        if (model, strat) in runs:
+            continue
         runs[(model, strat)] = solve(gen, val, strat, **kw)
         acc = (runs[(model, strat)].pred.values == val.answer.values).mean()   # solve() keeps row order
-        print(f"{model.split('/')[-1]:40s} {strat:12s} {acc:.3f}")
-    runs[(model, "sc_pot")] = solve(gen, val, "pot", cfg=SAMPLE, tag="sc_pot@5")
+        print(f"{model.split('/')[-1]:40s} {strat:12s} {acc:.3f}", flush=True)
+        save_runs()
+    if (model, "sc_pot") not in runs:
+        runs[(model, "sc_pot")] = solve(gen, val, "pot", cfg=SAMPLE, tag="sc_pot@5")
+        save_runs()
     runs[(model, "hybrid")] = combine([runs[(model, "pot")], runs[(model, "sc_pot")], runs[(model, "cot")]],
                                       tag="hybrid(pot+sc5+cot)")
-    gen.close()
-pickle.dump(runs, open(OUT / "prompting_runs.pkl", "wb"))'''),
+    save_runs()
+    gen.close()'''),
     md("## Results on the validation split"),
     code('''scored = {k: score(v, val) for k, v in runs.items()}
 for k, v in runs.items():
