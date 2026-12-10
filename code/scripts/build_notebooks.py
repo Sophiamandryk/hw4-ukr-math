@@ -96,18 +96,17 @@ if TEACHER and Path(TEACHER).exists():
     assert set(pot_pool.id).isdisjoint(val.id)   # no leakage
 print("teacher pool:", None if pot_pool is None else len(pot_pool))'''),
     md("""
-### Float16 check
-T4 has no bfloat16. Gemma 3 activations can overflow in float16 → empty/garbled text.
-We try float16 first; if the sanity check fails, fall back to float32 split over the two T4s.
+### Precision
+T4 has no bfloat16 and vLLM refuses float16 for Gemma 3 (activations overflow), so the models run in
+float32 with tensor parallelism over the two T4s. A quick sanity check confirms the outputs are sane.
 """),
     code('''def load_model(name):
-    gen = Generator(name, backend=BACKEND, dtype="float16", max_model_len=4096)
-    if sanity_check(gen):
-        return gen
-    gen.close()
-    print("float16 failed -> float32 on 2 GPUs")
-    return Generator(name, backend=BACKEND, dtype="float32", tensor_parallel_size=2,
-                     max_model_len=4096)'''),
+    # vLLM refuses float16 for Gemma 3 (numerical instability) and T4 has no bfloat16
+    # -> float32, weights split over the two T4s
+    gen = Generator(name, backend=BACKEND, dtype="float32", tensor_parallel_size=2,
+                    max_model_len=4096)
+    assert sanity_check(gen), "model output looks broken"
+    return gen'''),
     code('''runs = {}
 for model in [GEMMA, MAMAY]:
     gen = load_model(model)
@@ -335,11 +334,10 @@ CANDIDATES = [f"{HF_USER}/mamaylm-4b-ukr-math-pot", f"{HF_USER}/mamaylm-4b-ukr-m
 GREEDY = GenConfig(max_new_tokens=640)
 
 def load_model(name):
-    gen = Generator(name, backend="vllm", dtype="float16", max_model_len=2048)
-    if sanity_check(gen):
-        return gen
-    gen.close()
-    return Generator(name, backend="vllm", dtype="float32", tensor_parallel_size=2, max_model_len=2048)'''),
+    # vLLM refuses float16 for Gemma 3 and T4 has no bfloat16 -> float32 over both T4s
+    gen = Generator(name, backend="vllm", dtype="float32", tensor_parallel_size=2, max_model_len=2048)
+    assert sanity_check(gen), "model output looks broken"
+    return gen'''),
     code('''runs = {}
 for name in CANDIDATES:
     gen = load_model(name)

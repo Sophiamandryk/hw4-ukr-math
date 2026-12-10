@@ -5,10 +5,9 @@
               does not overflow in float16 on a T4 (no bfloat16 there). Also loads LoRA
               adapters directly.
 
-Gemma 3 + float16 can overflow. On Kaggle use the "GPU T4 x2" accelerator and either
-  - vllm, dtype="float16" if `sanity_check` passes, otherwise
-  - vllm, dtype="float32", tensor_parallel_size=2, or
-  - unsloth (float16, patched).
+Gemma 3 overflows in float16 (vLLM refuses it) and a T4 has no bfloat16. On Kaggle use the
+"GPU T4 x2" accelerator: vllm, dtype="float32", tensor_parallel_size=2 (done automatically for
+Gemma-family models), or the unsloth backend.
 """
 from __future__ import annotations
 
@@ -40,6 +39,13 @@ class Generator:
         self.chat_kwargs = {} if enable_thinking is None else {"enable_thinking": enable_thinking}
         if backend == "vllm":
             from vllm import LLM
+            if self.is_gemma and dtype in ("float16", "half"):
+                # vLLM rejects float16 for Gemma 3 (overflow) and a T4 has no bfloat16:
+                # use float32 and split the weights (~17 GB) over both T4s
+                import torch
+                dtype = "float32"
+                tensor_parallel_size = max(tensor_parallel_size, min(2, torch.cuda.device_count()))
+                print(f"Gemma 3 on T4 -> float32, tensor_parallel_size={tensor_parallel_size}")
             kw = dict(model=model, dtype=dtype, tensor_parallel_size=tensor_parallel_size,
                       max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
                       seed=0)
@@ -112,7 +118,8 @@ class Generator:
             pass
         del self.llm
         gc.collect()
-        torch.cuda.empty_cache()
+        if torch.cuda.is_initialized():   # don't create a CUDA context in the main process
+            torch.cuda.empty_cache()
 
 
 def sanity_check(gen: Generator, n: int = 8) -> bool:
