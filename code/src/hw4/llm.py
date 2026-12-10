@@ -50,6 +50,8 @@ class Generator:
                 dtype = "float32"
                 tensor_parallel_size = max(tensor_parallel_size, min(2, n_gpu))
                 print(f"Gemma 3 on T4 -> float32, tensor_parallel_size={tensor_parallel_size}")
+            if dtype == "float32":
+                patch_vllm_attention_for_t4()
             kw = dict(model=model, dtype=dtype, tensor_parallel_size=tensor_parallel_size,
                       max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
                       seed=0)
@@ -124,6 +126,42 @@ class Generator:
         gc.collect()
         if torch.cuda.is_initialized():   # don't create a CUDA context in the main process
             torch.cuda.empty_cache()
+
+
+_T4_PATCH_MARK = "# --- hw4: T4 float32 tile-size patch ---"
+_T4_PATCH = _T4_PATCH_MARK + """
+_hw4_orig_get_tile_size = _get_tile_size
+
+
+def _get_tile_size(head_size, sliding_window, element_size, is_prefill):
+    # float32 with head_size 256 (Gemma 3): a 32-row KV tile needs 80 KB of shared
+    # memory (Q 16 KB + K 32 KB + V 32 KB) but a T4 has 64 KB -> use 16-row tiles (48 KB)
+    tile = _hw4_orig_get_tile_size(head_size, sliding_window, element_size, is_prefill)
+    return min(tile, 16) if element_size >= 4 and head_size >= 256 else tile
+"""
+
+
+def patch_vllm_attention_for_t4():
+    """vLLM's Triton attention picks 32-row KV tiles for Gemma 3, which in float32 needs
+    more shared memory than a T4 has (OutOfResources: Required 81920, limit 65536).
+    Append a smaller-tile override to the installed module file (so spawned GPU workers
+    see it) and patch the already-imported module (so forked workers see it)."""
+    import vllm.v1.attention.ops.triton_unified_attention as tua
+    with open(tua.__file__, encoding="utf-8") as f:
+        src = f.read()
+    if _T4_PATCH_MARK not in src:
+        with open(tua.__file__, "a", encoding="utf-8") as f:
+            f.write("\n\n" + _T4_PATCH)
+    if not getattr(tua._get_tile_size, "_hw4", False):
+        orig = tua._get_tile_size
+
+        def _get_tile_size(head_size, sliding_window, element_size, is_prefill):
+            tile = orig(head_size, sliding_window, element_size, is_prefill)
+            return min(tile, 16) if element_size >= 4 and head_size >= 256 else tile
+
+        _get_tile_size._hw4 = True
+        tua._get_tile_size = _get_tile_size
+    print("patched vLLM Triton attention tile size for T4 float32")
 
 
 def sanity_check(gen: Generator, n: int = 8) -> bool:

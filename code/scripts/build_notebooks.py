@@ -317,7 +317,7 @@ save("04_eval_and_submit.ipynb", [
     md("""
 # 04 · Fine-tuned model vs best prompting on val → test submission
 
-1. Evaluate the fine-tuned model(s) on the same val split: greedy PoT and self-consistency (n=5, 8).
+1. Evaluate the fine-tuned model(s) on the same val split: greedy PoT and self-consistency (n=5).
 2. Pick the final configuration **by val accuracy only**.
 3. Run it once on test.csv and write `submission.csv` (all 3,561 ids, sample order, canonical format).
 
@@ -342,7 +342,7 @@ def load_model(name):
 for name in CANDIDATES:
     gen = load_model(name)
     runs[(name, "pot")] = solve(gen, val, "pot", cfg=GREEDY)
-    for n in (5, 8):
+    for n in (5,):   # float32 on T4 is slow: one self-consistency size
         s = solve(gen, val, "pot", cfg=GenConfig(max_new_tokens=640, temperature=0.7, n=n, seed=0),
                   tag=f"sc_pot@{n}")
         runs[(name, f"sc{n}")] = s
