@@ -57,7 +57,9 @@ class Generator:
                 # left only 0.1 GiB for the KV cache) and give vLLM a bit more of the card
                 # and use the classic KV cache: the "extensible" one keeps ~2.8 GiB back for
                 # transient activations and left only 0.36 of the measured 4.14 GiB for the cache
-                extra = dict(max_num_batched_tokens=2048, enable_extensible_kv_cache=False)
+                # Fixed 3.2 GiB per GPU: the log showed ~3.9 GiB really free after CUDA graphs.
+                extra = dict(max_num_batched_tokens=2048, enable_extensible_kv_cache=False,
+                             kv_cache_memory_bytes=int(3.2 * 2**30))
                 gpu_memory_utilization = max(gpu_memory_utilization, 0.95)
             kw = dict(model=model, dtype=dtype, tensor_parallel_size=tensor_parallel_size,
                       max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
