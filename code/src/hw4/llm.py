@@ -50,11 +50,16 @@ class Generator:
                 dtype = "float32"
                 tensor_parallel_size = max(tensor_parallel_size, min(2, n_gpu))
                 print(f"Gemma 3 on T4 -> float32, tensor_parallel_size={tensor_parallel_size}")
+            extra = {}
             if dtype == "float32":
                 patch_vllm_attention_for_t4()
+                # float32 activations are large: prefill in 2048-token chunks (default 8192
+                # left only 0.1 GiB for the KV cache) and give vLLM a bit more of the card
+                extra = dict(max_num_batched_tokens=2048)
+                gpu_memory_utilization = max(gpu_memory_utilization, 0.95)
             kw = dict(model=model, dtype=dtype, tensor_parallel_size=tensor_parallel_size,
                       max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
-                      seed=0)
+                      seed=0, **extra)
             if "gemma-3" in model.lower() or "gemma3" in model.lower() or "mamay" in model.lower():
                 kw["limit_mm_per_prompt"] = {"image": 0}  # text only: skip vision encoder memory
             self.llm = LLM(**kw)
