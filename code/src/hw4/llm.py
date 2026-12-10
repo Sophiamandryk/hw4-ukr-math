@@ -42,9 +42,13 @@ class Generator:
             if self.is_gemma and dtype in ("float16", "half"):
                 # vLLM rejects float16 for Gemma 3 (overflow) and a T4 has no bfloat16:
                 # use float32 and split the weights (~17 GB) over both T4s
-                import torch
+                # count GPUs with nvidia-smi, not torch: touching CUDA in the notebook process
+                # breaks vLLM's forked GPU workers
+                import subprocess
+                n_gpu = subprocess.run(["nvidia-smi", "-L"], capture_output=True,
+                                       text=True).stdout.count("GPU ")
                 dtype = "float32"
-                tensor_parallel_size = max(tensor_parallel_size, min(2, torch.cuda.device_count()))
+                tensor_parallel_size = max(tensor_parallel_size, min(2, n_gpu))
                 print(f"Gemma 3 on T4 -> float32, tensor_parallel_size={tensor_parallel_size}")
             kw = dict(model=model, dtype=dtype, tensor_parallel_size=tensor_parallel_size,
                       max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
