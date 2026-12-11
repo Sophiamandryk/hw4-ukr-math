@@ -74,8 +74,14 @@ def rejection_sample(gen: Generator, trn: pd.DataFrame, n: int = 4, temperature:
     return pd.DataFrame(rows)
 
 
+_CHAR_MAP = str.maketrans({"’": "'", "ʼ": "'", "`": "'", "–": "-", "—": "-", "−": "-"})
+
+
 def _norm_statement(s: str) -> str:
-    return re.sub(r"\s+", " ", s.lower()).strip()
+    """Compare statements ignoring case, whitespace, a final period and apostrophe/dash variants.
+    The submitted run used whitespace-only normalization, which let 3 test and 1 val statements
+    through that differ only in ’ vs ' or – vs - (see report, section 3)."""
+    return re.sub(r"\s+", "", s.lower().translate(_CHAR_MAP)).rstrip(".")
 
 
 def generate_synthetic(gen: Generator, trn: pd.DataFrame, per_seed: int = 3,

@@ -17,13 +17,15 @@ src/hw4/
   pipeline.py   run a strategy, majority vote, hybrid, submission
   evaluate.py   accuracy, per-skill tables, error labels from typical_errors
   teacher.py    Qwen3 rejection sampling, rationalization, synthetic problems
-notebooks/
-  01_teacher_data.ipynb     Qwen3-4B teacher data           (Kaggle T4, vLLM)
-  02_prompting.ipynb        both models × 8 strategies on val (Kaggle T4 x2, vLLM)
-  03_finetune_lora.ipynb    QLoRA SFT + push to HF          (Kaggle T4, Unsloth)
-  04_eval_and_submit.ipynb  fine-tuned vs prompting, test → submission.csv
+notebooks/                  executed Kaggle versions (vLLM/pip log lines trimmed)
+  01_teacher_data.ipynb     Qwen3-4B teacher data + synthetic problems   (T4 x2, vLLM, ≈ 2 h)
+  02_prompting.ipynb        both models × 8 strategies on val            (T4 x2, vLLM, ≈ 1.7 h)
+  03_finetune_lora.ipynb    QLoRA SFT + push to HF; shown: USE_SYNTH=True (T4, Unsloth, ≈ 6 h)
+  04_eval_and_submit.ipynb  fine-tuned models on val, test → submission.csv (T4 x2, vLLM)
+model_cards/                Hugging Face model cards of the two published models
 tests/          pytest (CPU)
-scripts/        build_notebooks.py (notebook source), smoke_test.py (CPU run with a fake model)
+scripts/        build_notebooks.py (source the notebooks were generated from — re-running it overwrites the
+                executed notebooks), smoke_test.py (CPU run with a fake model)
 ```
 
 ## Run
