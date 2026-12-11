@@ -1,119 +1,125 @@
 ---
-title: Homework 4 -- Ukrainian School Math with Small LLMs
+title: Домашнє завдання 4 -- Шкільна математика українською з малими LLM
 author: Софія Мандрик
-course: Artificial Intelligence · UCU
+course: Штучний інтелект · УКУ
 date: 2026-12-11
 ---
 
-**Final model:** [sophiamandryk/mamaylm-4b-ukr-math-pot-synth](https://huggingface.co/sophiamandryk/mamaylm-4b-ukr-math-pot-synth) (LoRA adapter: [`…-synth-lora`](https://huggingface.co/sophiamandryk/mamaylm-4b-ukr-math-pot-synth-lora)) ·
-**Selected submission:** `submission.csv` from `code/notebooks/04_eval_and_submit.ipynb` — public LB **1.00000** ·
-**Code:** [`code/`](code/)
+**Фінальна модель:** [sophiamandryk/mamaylm-4b-ukr-math-pot-synth](https://huggingface.co/sophiamandryk/mamaylm-4b-ukr-math-pot-synth) (LoRA-адаптер: [`…-synth-lora`](https://huggingface.co/sophiamandryk/mamaylm-4b-ukr-math-pot-synth-lora)) ·
+**Обраний сабміт:** `submission.csv` з `code/notebooks/04_eval_and_submit.ipynb` — публічний лідерборд **1.00000** ·
+**Код:** [`code/`](code/)
 
-## 1. Setup
+## 1. Постановка
 
-All comparisons use one fixed split of `train.csv` (25 % stratified by skill, seed 42): **val = 382** rows for
-measuring, **trn = 1,144** rows as the only source of few-shot examples and training data. Test is used once.
+Усі порівняння зроблено на одному фіксованому розбитті `train.csv` (25 %, стратифіковано за навичкою, seed 42):
+**val = 382** рядки для вимірювань, **trn = 1144** рядки — єдине джерело few-shot прикладів і даних для навчання.
+Тест використано один раз.
 
-*Answer format.* Every prediction is converted to an exact `Fraction` and printed canonically. On train, a
-non-integer answer is a decimal **iff the statement contains a decimal number** (160/160 rows:
-`926 : 1000 → 463/500`, `26,38 − 23,3 → 3.08`), so the printer follows this rule. It only decides how the
-model's number is written; all 1,526 train answers are fixed points of the normalizer (unit test).
+*Формат відповіді.* Кожну відповідь моделі перетворюю на точний `Fraction` і друкую в канонічному вигляді. На train
+неціла відповідь записана десятковим дробом **тоді й лише тоді, коли в умові є десяткове число** (160/160 рядків:
+`926 : 1000 → 463/500`, `26,38 − 23,3 → 3.08`), тож друк іде за цим правилом. Воно лише визначає, як записати
+число, яке порахувала модель; усі 1526 відповідей train не змінюються після нормалізації (юніт-тест).
 
-*Tool use (PoT).* The model writes a short plan and a Python block that stores the result in `answer`; we run it in
-a subprocess (5 s timeout) with `Fraction`, `math`, `gcd`, `lcm`. The prompt forbids floats and `round()`
-(Python rounds half to even, school rounding does not).
+*Використання інструментів (PoT).* Модель пише короткий план і блок Python, що записує результат у `answer`;
+код виконується в окремому процесі (тайм-аут 5 с) з `Fraction`, `math`, `gcd`, `lcm`. Промпт забороняє float і
+`round()` (Python округлює 2,5 до 2, а за шкільним правилом — до 3).
 
-## 2. Inference and prompting (notebook 02)
+## 2. Інференс і промптинг (ноутбук 02)
 
-Both base models, greedy decoding, val accuracy (%):
+Обидві базові моделі, жадібне декодування, точність на val (%):
 
-| strategy | Gemma-3-4B | MamayLM-4B |
+| стратегія | Gemma-3-4B | MamayLM-4B |
 |---|---|---|
-| zero-shot (answer only) | 69.1 | 70.9 |
-| chain-of-thought | 79.6 | 85.6 |
+| zero-shot (лише відповідь) | 69.1 | 70.9 |
+| chain-of-thought (CoT) | 79.6 | 85.6 |
 | plan-and-solve | 90.8 | 93.7 |
-| few-shot CoT (3 same-skill trn rows, `steps` → answer) | 83.0 | 72.5 |
-| PoT (tool use) | 89.3 | 64.1 |
-| few-shot PoT (3 same-skill verified teacher solutions) | **97.6** | **97.1** |
-| self-consistency, 5 PoT samples (T = 0.7) | 92.4 | 86.1 |
-| hybrid vote: PoT + 5 samples + CoT | 92.4 | 92.1 |
+| few-shot CoT (3 рядки trn тієї ж навички, `steps` → відповідь) | 83.0 | 72.5 |
+| PoT (код) | 89.3 | 64.1 |
+| few-shot PoT (3 перевірені розв'язки вчителя тієї ж навички) | **97.6** | **97.1** |
+| self-consistency, 5 PoT-семплів (T = 0.7) | 92.4 | 86.1 |
+| гібридне голосування: PoT + 5 семплів + CoT | 92.4 | 92.1 |
 
-Our CoT numbers are close to the organizers' reference (81.1 / 84.3 on test). Per-skill accuracy is in Appendix A.
+Мої результати CoT близькі до референсу організаторів (81.1 / 84.3 на тесті). Точність за навичками — у Додатку A.
 
-**Error analysis.** Only 6 of MamayLM's 55 CoT errors match a human misconception from `typical_errors`
-(e.g. `cut_off`, `fraction_digits_as_integers`); the rest are model slips. Typical slips: carries
-(`468 × 64 → 30952`), sign (`641 − 638 → −3`), rounding (`37669 → 37000` to thousands), answering the wrong
-quantity (asked for the denominator of `45/120` reduced → `5/8`; asked for the fractional part of `32/3` → `10`),
-inverse percentages (`25 % = 190 грн` → `475/2`). Decimals are worst: Gemma CoT gets D-ADD 36 %, D-SUB 53 %.
-PoT removes calculation errors (D-ADD, N-ADD/SUB/MUL-MULTI → 100 %) but adds *format* failures: 25 % of
-MamayLM's PoT answers were missing (no code block, or the code crashed: 24 `ImportError`, 10 `ValueError`).
-Three same-skill teacher solutions in the prompt fix the format and give the best prompting result. The hardest
-skills without teacher examples are N-ROUND, U-MASS, F-REDUCE and F-MIXED — mostly misreading *what* is asked.
+**Аналіз помилок.** Лише 6 із 55 помилок MamayLM з CoT збігаються з учнівськими хибними уявленнями з
+`typical_errors` (напр. `cut_off`, `fraction_digits_as_integers`); решта — помилки самої моделі. Типові:
+перенесення розрядів (`468 × 64 → 30952`), знак (`641 − 638 → −3`), округлення (`37669 → 37000` до тисяч),
+відповідь не на те питання (питають знаменник скороченого `45/120` → `5/8`; дробову частину `32/3` → `10`),
+обернені відсотки (`25 % = 190 грн` → `475/2`). Найгірше з десятковими дробами: Gemma з CoT — D-ADD 36 %,
+D-SUB 53 %. PoT прибирає обчислювальні помилки (D-ADD, N-ADD/SUB/MUL-MULTI → 100 %), але додає помилки
+*формату*: у 25 % випадків PoT MamayLM не дала відповіді (немає блоку коду або код падав: 24 `ImportError`,
+10 `ValueError`). Три розв'язки вчителя тієї ж навички в промпті виправляють формат і дають найкращий результат
+промптингу. Без прикладів учителя найважчі навички — N-ROUND, U-MASS, F-REDUCE і F-MIXED: здебільшого модель
+неправильно розуміє, *що саме* питають.
 
-## 3. Fine-tuning: distillation from Qwen3-4B (notebooks 01, 03)
+## 3. Донавчання: дистиляція з Qwen3-4B (ноутбуки 01, 03)
 
-**Teacher data.** Qwen3-4B (thinking off; 96.1 % PoT on val, reference only) got the *student's* PoT prompt for
-every trn row, 4 samples at T = 0.7. The code was executed and only programs that reproduce the gold answer were
-kept (≤ 2 per problem): 1,143/1,144 rows solved, **2,218 solutions**; the last row was solved with the answer as a
-hint (hard-coded answers rejected, hint not kept in the prompt).
+**Дані вчителя.** Qwen3-4B (без thinking; 96.1 % PoT на val, лише для довідки) отримувала *той самий* PoT-промпт,
+що й студентська модель, для кожного рядка trn, 4 семпли при T = 0.7. Код виконувався, і залишались лише
+програми, що дають правильну відповідь (≤ 2 на задачу): розв'язано 1143/1144 рядки, **2218 розв'язків**; останній
+рядок розв'язано з підказкою-відповіддю (програми, що просто записують відповідь, відкидались; підказки в
+навчальному промпті немає).
 
-**Synthetic problems (bonus).** Qwen3 wrote 3 new problems per trn row (same skill, new numbers/story): 3,044.
-A problem was kept only if ≥ 3 of 4 Qwen3 programs agreed **and** an independent CoT answer matched: **2,781
-kept (91 %), 5,562 solutions**. Problems identical to a val/test statement were removed. *Caveat found afterwards:*
-the filter normalized only whitespace, so 3 test (0.08 %) and 1 val statement survived that differ from a
-synthetic one only by `’`/`'` or `–`/`-` (e.g. "Знайди об’єм куба з ребром 8 дм."). Their answers were Qwen's,
-not test labels; the filter in the repository is now fixed, the submitted model was not retrained.
+**Синтетичні задачі (бонус).** Qwen3 написала по 3 нові задачі на кожен рядок trn (та сама навичка, нові числа чи
+сюжет): 3044. Задача залишалась, лише якщо ≥ 3 з 4 програм Qwen3 давали однакову відповідь **і** незалежна
+CoT-відповідь з нею збігалась: **залишено 2781 (91 %), 5562 розв'язки**. Задачі, що збігаються з умовою з val чи
+тесту, видалено. *Застереження, знайдене пізніше:* фільтр нормалізував лише пробіли, тож пройшли 3 тестові
+(0.08 %) і 1 валідаційна умова, що відрізняються від синтетичних лише символами `’`/`'` або `–`/`-`
+(напр. «Знайди об’єм куба з ребром 8 дм.»). Відповіді до них дала Qwen, а не тестові мітки; фільтр у репозиторії
+виправлено, фінальну модель не перенавчала.
 
-**SFT.** Unsloth QLoRA on MamayLM-4B (4-bit base, r = 16, α = 16, all attention + MLP projections of the
-language model, vision tower frozen), 2 epochs, lr 2e-4, cosine, effective batch 16, loss on assistant tokens
-only. Gemma 3 cannot train in float16 and T4 has no bfloat16, so Unsloth trains in float32: the 7,781-example run
-took 974 steps / 5.7 h (loss 0.60 → 0.10, Appendix B).
+**SFT.** Unsloth QLoRA на MamayLM-4B (4-бітна база, r = 16, α = 16, усі attention- і MLP-проєкції мовної моделі,
+візуальна частина заморожена), 2 епохи, lr 2e-4, cosine, ефективний батч 16, втрата лише на токенах відповіді.
+Gemma 3 не навчається у float16, а T4 не підтримує bfloat16, тому Unsloth навчає у float32: запуск на 7781
+прикладі зайняв 974 кроки / 5.7 год (loss 0.60 → 0.10, Додаток B).
 
-| model (val, PoT) | greedy | 5 samples, vote | greedy + 5 samples |
+| модель (val, PoT) | жадібно | 5 семплів, голосування | жадібно + 5 семплів |
 |---|---|---|---|
-| best prompting (Gemma-3, few-shot PoT) | 97.6 | – | – |
-| LoRA, teacher data (2,219 examples) | 98.95 | 99.48 | 99.48 |
-| LoRA, teacher + synthetic (7,781) | 99.48 | **100.0** | **100.0** |
+| найкращий промптинг (Gemma-3, few-shot PoT) | 97.6 | – | – |
+| LoRA, дані вчителя (2219 прикладів) | 98.95 | 99.48 | 99.48 |
+| LoRA, вчитель + синтетика (7781) | 99.48 | **100.0** | **100.0** |
 
-Fine-tuning beats the best prompt by 1.4–2.4 points, and the student beats its teacher (96.1 %) because it only
-saw verified solutions. Synthetic data adds +0.5 points greedy and fixes the last P-PCT/U-MASS errors.
-**Final configuration** (chosen on val): synthetic model, 5 sampled programs, majority vote → public LB 1.00000.
+Донавчання перевершує найкращий промпт на 1.4–2.4 пункти, а студент перевершує вчителя (96.1 %), бо бачив лише
+перевірені розв'язки. Синтетика додає +0.5 пункту при жадібному декодуванні й виправляє останні помилки
+P-PCT/U-MASS. **Фінальна конфігурація** (обрана на val): модель із синтетикою, 5 семплів програм, голосування
+більшістю → публічний лідерборд 1.00000.
 
-## 4. What did not work
+## 4. Що не спрацювало
 
-* **Few-shot CoT from `steps`** hurt MamayLM (85.6 → 72.5): the exemplars contain intermediate numbers but no
-  reasoning, so the model copied the terse format and skipped the reasoning. Plan-and-solve helped much more.
-* **Plain PoT for MamayLM** (64.1 %): it often wrote prose or broken imports instead of runnable code.
-  Self-consistency recovers part of it (86.1 %), teacher examples or fine-tuning fix it.
-* **Self-consistency** gives only +3 points for Gemma at ≈ 4.5× the generation time; adding the CoT answer to
-  the vote (hybrid) helps only MamayLM, whose PoT samples often fail.
-* **Inference on T4.** vLLM 0.35 refuses float16 for Gemma 3 (overflow) and T4 has no bfloat16, so models run in
-  float32 over both T4s (tensor parallel). Two more failures followed: Triton attention needed 80 KB of
-  shared memory for head size 256 in float32 (T4: 64 KB) — fixed by 16-row KV tiles; and the KV cache got
-  0.1–0.36 GiB — fixed by smaller prefill chunks and a fixed 3.2 GiB cache. Five failed runs in total.
+* **Few-shot CoT зі `steps`** погіршив MamayLM (85.6 → 72.5): у прикладах є проміжні числа, але немає
+  міркувань, тож модель копіювала стислий формат і пропускала міркування. Plan-and-solve допоміг значно більше.
+* **Звичайний PoT для MamayLM** (64.1 %): модель часто писала текст або код зі зламаними імпортами замість
+  робочої програми. Self-consistency частково це рятує (86.1 %), приклади вчителя чи донавчання — виправляють.
+* **Self-consistency** дає Gemma лише +3 пункти за ≈ 4.5× довшу генерацію; додавання CoT-відповіді в голосування
+  (гібрид) допомагає лише MamayLM, у якої PoT-семпли часто падають.
+* **Інференс на T4.** vLLM 0.35 не дозволяє float16 для Gemma 3 (переповнення), а T4 не має bfloat16, тож
+  моделі працюють у float32 на двох T4 (tensor parallel). Далі були ще дві проблеми: Triton-attention потребував
+  80 КБ спільної пам'яті для head size 256 у float32 (у T4 — 64 КБ), виправлено тайлами KV по 16 рядків; KV-кеш
+  отримував лише 0.1–0.36 ГіБ, виправлено меншими чанками prefill і фіксованим кешем 3.2 ГіБ. Усього п'ять
+  невдалих запусків.
 
-## 5. How to run
+## 5. Як запустити
 
-Kaggle, notebooks in `code/notebooks/` (each clones this repository): `01_teacher_data` (T4 x2, ≈ 2 h) →
-`02_prompting` (T4 x2, ≈ 1.7 h) → `03_finetune_lora` (T4, `USE_SYNTH=False` ≈ 1.7 h, `True` ≈ 6 h) →
-`04_eval_and_submit` (T4 x2, ≈ 5 h) → `submission.csv`. CPU checks: `cd code && pytest tests`
-(normalizer, sandbox, voting, submission alignment).
+Kaggle, ноутбуки в `code/notebooks/` (кожен клонує цей репозиторій): `01_teacher_data` (T4 x2, ≈ 2 год) →
+`02_prompting` (T4 x2, ≈ 1.7 год) → `03_finetune_lora` (T4, `USE_SYNTH=False` ≈ 1.7 год, `True` ≈ 6 год) →
+`04_eval_and_submit` (T4 x2, ≈ 5 год) → `submission.csv`. Перевірки на CPU: `cd code && pytest tests`
+(нормалізатор, пісочниця для коду, голосування, порядок рядків сабміту).
 
 ---
 
-## Appendix A. Prompting: validation accuracy per skill (%)
+## Додаток A. Промптинг: точність на val за навичками (%)
 
-![Validation accuracy per skill](images/per_skill_heatmap.png)
+![Точність на val за навичками](images/per_skill_heatmap.png)
 
-Full table (16 runs × 29 skills): `per_skill_prompting.csv` in the output of notebook 02.
-With fine-tuning, every skill is at 100 % except P-PCT (80–93 %) and U-MASS (92.9 %) for the teacher-only model;
-the synthetic model is at 100 % everywhere with 5 samples.
+Повна таблиця (16 запусків × 29 навичок): `per_skill_prompting.csv` у виході ноутбука 02.
+Після донавчання всі навички мають 100 %, крім P-PCT (80–93 %) і U-MASS (92.9 %) у моделі лише на даних вчителя;
+модель із синтетикою з 5 семплами має 100 % на всіх навичках.
 
-## Appendix B. Training loss (teacher + synthetic)
+## Додаток B. Функція втрат під час навчання (вчитель + синтетика)
 
-![Training loss](images/loss_synth.png)
+![Функція втрат](images/loss_synth.png)
 
-## Appendix C. A solution of the fine-tuned model (val)
+## Додаток C. Розв'язок донавченої моделі (val)
 
 > Нам потрібно знайти остачу від ділення числа 121 на 7. Для цього виконаємо ділення з остачею […]
 > ```python
